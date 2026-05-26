@@ -211,13 +211,35 @@
 cursors in the buffer."
   (when org-hide-emphasis-markers
     (hel-keymap-set org-mode-map
-      "<remap> <hel-copy-selection>"    'hel-org-copy-selection
-      "<remap> <hel-copy-selection-up>" 'hel-org-copy-selection-up)
+      "<remap> <hel-select-regex>"      'hel-org-select-regex       ; s
+      "<remap> <hel-split-region>"      'hel-org-split-region       ; S
+      "<remap> <hel-copy-selection>"    'hel-org-copy-selection     ; C
+      "<remap> <hel-copy-selection-up>" 'hel-org-copy-selection-up) ; M-c
     (add-hook 'hel-multiple-cursors-mode-hook
               (lambda ()
                 (setq-local org-hide-emphasis-markers (not hel-multiple-cursors-mode))
                 (font-lock-flush))
-              nil t))))
+              90 t))))
+
+;; s
+(hel-define-command hel-org-select-regex (&optional invert)
+  "Create new selections for all matches to the regexp entered withing current
+selections.
+
+If INVERT is non-nil — create new selections for all regions that NOT match to
+entered regexp withing current selections."
+  :multiple-cursors nil
+  (interactive)
+  (let ((org-hide-emphasis-markers nil))
+    (font-lock-flush)
+    (hel-select-regex invert)))
+
+;; S
+(hel-define-command hel-org-split-region ()
+  "Split each selection according to the regexp entered."
+  :multiple-cursors nil
+  (interactive)
+  (hel-org-select-regex t))
 
 ;; C
 (hel-define-command hel-org-copy-selection (count)
