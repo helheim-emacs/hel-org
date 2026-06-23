@@ -16,8 +16,8 @@
 ;;
 ;;; Code:
 
+(require 'hel-lib)
 (eval-when-compile (require 'hel-macros))
-(require 'hel-common)
 (require 'hel-core)
 (require 'org)
 
