@@ -1,4 +1,4 @@
-;;; hel-org.el -*- lexical-binding: t; -*-
+;;; hel-org.el --- Hel integration with Org-mode -*- lexical-binding: t; -*-
 ;;
 ;; Copyright © 2025-2026 Yuriy Artemyev
 ;;
@@ -6,7 +6,8 @@
 ;; Maintainer: Yuriy Artemyev <anuvyklack@gmail.com>
 ;; Version: 0.10.0
 ;; Homepage: https://github.com/anuvyklack/hel-org
-;; Package-Requires: ((emacs "29.1"))
+;; Package-Requires: ((emacs "29.1") (hel "0.12.0") (org "9.7") (dash "2.19.1"))
+;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;
 ;; This file is not part of GNU Emacs.
 ;;
@@ -14,16 +15,20 @@
 ;;
 ;; Integration Hel with Org-mode.
 ;;
+;; Org 9.7 or newer is required: the element API this file builds on
+;; (`org-element-begin' and friends) was introduced there.  Emacs 30.1
+;; bundles it; on Emacs 29 install Org from GNU ELPA.
+;;
 ;;; Code:
 
-(require 'hel-lib)
-(eval-when-compile (require 'hel-macros))
-(require 'hel-core)
+(require 'dash)
+(require 'hel)
 (require 'org)
+(require 'org-element)
 
 ;;; Keybindings
 
-(add-hook 'org-mode-hook 'hel-surround-settings-for-org-mode)
+(add-hook 'org-mode-hook 'hel-org-surround-settings)
 
 (hel-keymap-set org-mode-map :state 'normal
   ;; `J' and `K' keys are already occupied in Hel.
@@ -151,9 +156,9 @@
     "Z Q" 'org-edit-src-abort
     "C-c C-c" 'org-edit-src-exit))
 
-(add-hook 'org-src-mode-hook 'hel--org-src-h)
+(add-hook 'org-src-mode-hook 'hel-org--src-h)
 
-(defun hel--org-src-h ()
+(defun hel-org--src-h ()
   (hel-update-active-keymaps)
   (when org-edit-src-persistent-message
     (setq header-line-format
@@ -165,15 +170,17 @@
 
 ;;;; org-capture
 
+
 (with-eval-after-load 'org-capture
+  (defvar org-capture-mode-map)
   (hel-keymap-set org-capture-mode-map :state 'normal
     "Z R" 'org-capture-refile
     "Z Z" 'org-capture-finalize
     "Z Q" 'org-capture-kill))
 
-(add-hook 'org-capture-mode-hook 'hel--org-capture-h)
+(add-hook 'org-capture-mode-hook 'hel-org--capture-h)
 
-(defun hel--org-capture-h ()
+(defun hel-org--capture-h ()
   (hel-update-active-keymaps)
   (setq header-line-format
         (format "Capture buffer.  Finish %s, refile %s, abort `%s'."
@@ -204,7 +211,7 @@
 
 ;;; Show full markup while multiple cursors are active
 
-(add-hook 'org-mode-hook 'hel-org-show-emphasis-markers-when-multiple-cursors
+(add-hook 'org-mode-hook 'hel-org-show-emphasis-markers-when-multiple-cursors)
 
 (defun hel-org-show-emphasis-markers-when-multiple-cursors ()
   "Temporary disable `org-hide-emphasis-markers' while there are multiple
@@ -219,7 +226,7 @@ cursors in the buffer."
               (lambda ()
                 (setq-local org-hide-emphasis-markers (not hel-multiple-cursors-mode))
                 (font-lock-flush))
-              90 t))))
+              90 t)))
 
 ;; s
 (hel-define-command hel-org-select-regex (&optional invert)
@@ -232,7 +239,7 @@ entered regexp withing current selections."
   (interactive)
   (let ((org-hide-emphasis-markers nil))
     (font-lock-flush)
-    (hel-select-regex invert)))
+    (hel-select-in-selections invert)))
 
 ;; S
 (hel-define-command hel-org-split-region ()
@@ -365,7 +372,7 @@ In tables, move column to the left."
            (no-subtree (or (not struct)
                            (not org-list-automatic-rules)
                            (region-active-p)
-                           (/= (point-at-bol)
+                           (/= (line-beginning-position)
                                (org-list-get-top-point struct)))))
       (org-list-indent-item-generic -1 no-subtree struct)))
    (t
@@ -403,7 +410,7 @@ In tables, move column to the right."
            (no-subtree (or (not struct)
                            (not org-list-automatic-rules)
                            (region-active-p)
-                           (/= (point-at-bol)
+                           (/= (line-beginning-position)
                                (org-list-get-top-point struct)))))
       (org-list-indent-item-generic 1 no-subtree struct)))
    (t
@@ -447,8 +454,7 @@ In tables, move column to the right."
              (org-element-type))
     ;; Add a new list item (carrying over checkboxes if necessary)
     ((or 'plain-list 'item)
-     (let ((orig-point (point))
-           (check-box? (save-excursion
+     (let ((check-box? (save-excursion
                          (org-beginning-of-item)
                          (org-at-item-checkbox-p))))
        (if (< direction 0)
@@ -614,10 +620,10 @@ be set manually."
                           ;; (element-end (- (org-element-end element)
                           ;;                 (org-element-post-blank element)))
                           )
-                      (< beg element-beg)
-                      (< element-end end)
-                      (and (= beg element-beg)
-                           (= element-end end)))))
+                      (or (< beg element-beg)
+                          (< element-end end)
+                          (and (= beg element-beg)
+                               (= element-end end))))))
       (setq element (org-element-parent element)))
     (if (or (not element)
             (org-element-type-p element 'org-data))
@@ -844,7 +850,7 @@ a parent with different boundaries or reaches a `section' element."
   (when (org-in-regexp org-verbatim-re 2)
     (hel-set-region (match-beginning 2) (match-end 2))))
 
-(defun hel-surround-settings-for-org-mode ()
+(defun hel-org-surround-settings ()
   "Configure Hel surround functionality for Org-mode."
   (-each '((?= :insert ("=" . "=") :remove hel-org--4-bounds-of-org-verbatim-at-point)
            (?~ :insert ("~" . "~") :remove hel-org--4-bounds-of-org-verbatim-at-point)
