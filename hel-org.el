@@ -4,9 +4,9 @@
 ;;
 ;; Author: Yuriy Artemyev <anuvyklack@gmail.com>
 ;; Maintainer: Yuriy Artemyev <anuvyklack@gmail.com>
-;; Version: 0.10.0
+;; Version: 2.0.0
 ;; Homepage: https://github.com/anuvyklack/hel-org
-;; Package-Requires: ((emacs "29.1") (hel "0.12.0") (org "9.7") (dash "2.19.1"))
+;; Package-Requires: ((emacs "29.1") (hel "2.0.0") (org "9.7") (dash "2.19.1"))
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;
 ;; This file is not part of GNU Emacs.
@@ -14,10 +14,6 @@
 ;;; Commentary:
 ;;
 ;; Integration Hel with Org-mode.
-;;
-;; Org 9.7 or newer is required: the element API this file builds on
-;; (`org-element-begin' and friends) was introduced there.  Emacs 30.1
-;; bundles it; on Emacs 29 install Org from GNU ELPA.
 ;;
 ;;; Code:
 
@@ -29,6 +25,7 @@
 ;;; Keybindings
 
 (add-hook 'org-mode-hook 'hel-org-surround-settings)
+(add-hook 'org-mode-hook 'hel-org--use-org-nodes)
 
 (hel-keymap-set org-mode-map :state 'normal
   ;; `J' and `K' keys are already occupied in Hel.
@@ -66,53 +63,12 @@
   ;; "C-o"   'org-mark-ring-goto
   ;;         'org-mark-ring-push
 
-  "[ s"   'org-backward-sentence
-  "] s"   'org-forward-sentence
-  "[ ."   'org-backward-sentence
-  "] ."   'org-forward-sentence
-
-  "M-o"   'hel-org-up-element
-  "M-i"   'hel-org-down-element
-  "M-n"   'hel-org-next-element
-  "M-p"   'hel-org-previous-element
-
-  "m ."   'hel-org-mark-inner-sentence
-  "m i s" 'hel-org-mark-inner-sentence
-  "m a s" 'hel-org-mark-a-sentence
+  "[ ."   'hel-mark-sentence-backward
+  "] ."   'hel-mark-sentence-forward
+  "m ."   'hel-mark-sentence
 
   "m h"   'org-mark-subtree
-  "m i h" 'org-mark-subtree
-
-  "m /"   'hel-mark-inner-org-emphasis
-  "m i /" 'hel-mark-inner-org-emphasis
-  "m a /" 'hel-mark-an-org-emphasis
-
-  "m *"   'hel-mark-inner-org-emphasis
-  "m i *" 'hel-mark-inner-org-emphasis
-  "m a *" 'hel-mark-an-org-emphasis
-
-  "m _"   'hel-mark-inner-org-emphasis
-  "m i _" 'hel-mark-inner-org-emphasis
-  "m a _" 'hel-mark-an-org-emphasis
-
-  "m +"   'hel-mark-inner-org-emphasis
-  "m i +" 'hel-mark-inner-org-emphasis
-  "m a +" 'hel-mark-an-org-emphasis
-
-  "m ="   'hel-mark-inner-org-verbatim
-  "m i =" 'hel-mark-inner-org-verbatim
-  "m a =" 'hel-mark-an-org-verbatim
-
-  "m ~"   'hel-mark-inner-org-verbatim
-  "m i ~" 'hel-mark-inner-org-verbatim
-  "m a ~" 'hel-mark-an-org-verbatim)
-
-(when hel-want-C-hjkl-keys
-  (hel-keymap-set org-mode-map :state 'normal
-    "C-h" 'hel-org-up-element
-    "C-j" 'hel-org-next-element
-    "C-k" 'hel-org-previous-element
-    "C-l" 'hel-org-down-element))
+  "m i h" 'org-mark-subtree)
 
 (with-eval-after-load 'org-table
   (hel-keymap-set org-table-fedit-map :state 'normal
@@ -170,7 +126,6 @@
 
 ;;;; org-capture
 
-
 (with-eval-after-load 'org-capture
   (defvar org-capture-mode-map)
   (hel-keymap-set org-capture-mode-map :state 'normal
@@ -203,11 +158,22 @@
 (hel-advice-add 'org-next-visible-heading     :before #'hel-deactivate-mark-a)
 (hel-advice-add 'org-previous-visible-heading :before #'hel-deactivate-mark-a)
 
-(dolist (cmd '(org-shiftleft
-               org-shiftright
-               org-shiftmetaleft
-               org-shiftmetaright))
-  (hel-advice-add cmd :around #'hel-keep-selection-a))
+(hel-advice-add 'org-shiftleft      :around #'hel-keep-selection-a)
+(hel-advice-add 'org-shiftright     :around #'hel-keep-selection-a)
+(hel-advice-add 'org-shiftmetaleft  :around #'hel-keep-selection-a)
+(hel-advice-add 'org-shiftmetaright :around #'hel-keep-selection-a)
+
+(hel-advice-add 'hel-select :after #'hel-org--reveal-selection-a)
+
+(defun hel-org--reveal-selection-a (&rest _)
+  ;; Reveal before Emacs adjusts point away from invisible text. This applies
+  ;; to every selection command, including commands run for secondary cursors.
+  (when (derived-mode-p 'org-mode)
+    (let ((head (hel-selection-head (hel-selection))))
+      (when (org-invisible-p head)
+        (save-excursion
+          (goto-char head)
+          (org-fold-show-context))))))
 
 ;;; Show full markup while multiple cursors are active
 
@@ -218,10 +184,10 @@
 cursors in the buffer."
   (when org-hide-emphasis-markers
     (hel-keymap-set org-mode-map
-      "<remap> <hel-select-regex>"      'hel-org-select-regex       ; s
-      "<remap> <hel-split-region>"      'hel-org-split-region       ; S
-      "<remap> <hel-copy-selection>"    'hel-org-copy-selection     ; C
-      "<remap> <hel-copy-selection-up>" 'hel-org-copy-selection-up) ; M-c
+      "<remap> <hel-select-in-selections>" 'hel-org-select-regex       ; s
+      "<remap> <hel-split-selections>"     'hel-org-split-region       ; S
+      "<remap> <hel-copy-selection>"       'hel-org-copy-selection     ; C
+      "<remap> <hel-copy-selection-up>"    'hel-org-copy-selection-up) ; M-c
     (add-hook 'hel-multiple-cursors-mode-hook
               (lambda ()
                 (setq-local org-hide-emphasis-markers (not hel-multiple-cursors-mode))
@@ -254,10 +220,9 @@ entered regexp withing current selections."
   :multiple-cursors nil
   :merge-selections t
   (interactive "p")
-  (progn
-    (setq-local org-hide-emphasis-markers nil)
-    (font-lock-flush)
-    (redisplay))
+  (setq-local org-hide-emphasis-markers nil)
+  (font-lock-flush)
+  (redisplay)
   (hel-copy-selection count))
 
 ;; M-c
@@ -269,16 +234,6 @@ entered regexp withing current selections."
   (hel-org-copy-selection (- count)))
 
 ;;; Commands
-
-;; (dolist (cmd '(org-cycle      ; TAB
-;;                org-shifttab)) ; S-TAB
-;;   (hel-advice-add cmd :before #'hel-deactivate-mark-a))
-
-;; (hel-advice-add 'org-cycle :around #'hel-keep-selection-a)
-
-;; (hel-define-advice org-cycle (:aroung (command arg))
-;;   (let ((deactivate-mark nil))
-;;     (funcall command arg)))
 
 ;; zu
 (hel-define-command hel-org-up-heading ()
@@ -293,7 +248,7 @@ entered regexp withing current selections."
     (org-with-limited-levels (org-back-to-heading))))
 
 ;; gh
-(hel-define-command hel-org-first-non-blank ()
+(hel-define-command hel-org-first-non-blank (&optional extend)
   "Move point to beginning of current visible line skipping indentation.
 If this is a headline, and `org-special-ctrl-a/e' is not nil or symbol
 `reversed', on the first attempt move to where the headline text starts, i.e.
@@ -301,16 +256,21 @@ after the stars and after a possible TODO keyword. The same for list item. If
 cursor is already at that position, go to the start of the text."
   :multiple-cursors t
   :merge-selections t
-  (interactive)
+  (interactive (list hel-extend-selection))
   (setq this-command 'org-beginning-of-line)
-  (hel-set-region (if (or (eq last-command this-command)
-                          hel--extend-selection)
-                      (mark)
-                    (point))
-                  (progn (org-beginning-of-line)
-                         (skip-syntax-forward " " (line-end-position))
-                         (backward-prefix-chars)
-                         (point))))
+  (let* ((from (hel-selection-head (hel-selection)))
+         (to (save-excursion
+               (goto-char from)
+               (org-beginning-of-line)
+               (skip-syntax-forward " " (line-end-position))
+               (backward-prefix-chars)
+               (point)))
+         (dir (if (< from to) 1 -1))
+         (start (if (eq last-command this-command)
+                    (mark)
+                  (let ((start (hel-motion-start from dir)))
+                    (if (/= start to) start from)))))
+    (hel-move-to-pos start to extend)))
 
 ;; org-end-of-line
 
@@ -319,6 +279,7 @@ cursor is already at that position, go to the start of the text."
   "Paste after selection.
 With \\[universal-argument] invokes `yank-rectangle' instead. See `hel-copy'."
   :multiple-cursors t
+  :repeat edit
   (interactive "*P")
   (pcase arg
     ('(4) (insert-rectangle killed-rectangle))
@@ -328,19 +289,24 @@ With \\[universal-argument] invokes `yank-rectangle' instead. See `hel-copy'."
 (hel-define-command hel-org-paste-before ()
   "Paste before selection."
   :multiple-cursors t
+  :repeat edit
   (interactive "*")
   (hel-paste #'org-yank -1))
 
 ;; d
-(hel-define-command hel-org-cut (count)
-  "Kill (cut) text in region. I.e. delete text and put it in the `kill-ring'.
-If no selection — delete COUNT chars before point."
+(hel-define-command hel-org-cut ()
+  "Kill the selection, using Org-aware deletion for a bare cursor.
+A bare cursor deletes its character without adding it to the `kill-ring'."
   :multiple-cursors t
   :merge-selections t
-  (interactive "*p")
-  (if (use-region-p)
-      (kill-region nil nil t)
-    (org-delete-char (- count)))
+  :repeat edit
+  (interactive "*")
+  (-let [(selection &as (begin . _end)) (hel-selection)]
+    (unless (hel-selection-empty-p selection)
+      (if (hel-bare-cursor-p selection)
+          (org-delete-char 1)
+        (kill-region nil nil t))
+      (hel-set-cursor begin)))
   (hel-extend-selection -1))
 
 ;; <
@@ -350,21 +316,43 @@ In items or headings, promote heading/item.
 In code blocks, indent lines
 In tables, move column to the left."
   :multiple-cursors t
+  :repeat edit
   (interactive "p")
   (cl-assert (/= count 0))
   (hel-indent #'hel-org-indent-left count))
 
-(defun hel-org-indent-left (beg end)
+(defun hel-org-indent-left (begin end)
+  (hel-org--indent begin end -1))
+
+;; >
+(hel-define-command hel-org-> (count)
+  "Demote, indent, move column right.
+In items or headings, demote heading/item.
+In code blocks, indent lines.
+In tables, move column to the right."
+  :multiple-cursors t
+  :repeat edit
+  (interactive "p")
+  (cl-assert (/= count 0))
+  (hel-indent #'hel-org-indent-right count))
+
+(defun hel-org-indent-right (begin end)
+  (hel-org--indent begin end 1))
+
+(defun hel-org--indent (begin end dir)
   (cond
    ;; heading
    ((org-with-limited-levels
-     (save-excursion (goto-char beg) (org-at-heading-p)))
-    (org-map-region #'org-do-promote beg end))
+     (save-excursion (goto-char begin) (org-at-heading-p)))
+    (org-map-region (if (< dir 0) #'org-do-promote #'org-do-demote)
+                    begin end))
    ;; table
    ((org-at-table-p)
-    (org-table-move-column -1))
+    (if (< dir 0)
+        (org-table-move-column -1)
+      (org-table-move-column)))
    ;; list
-   ((and (save-excursion (goto-char beg) (org-at-item-p))
+   ((and (save-excursion (goto-char begin) (org-at-item-p))
          (<= end (save-excursion (org-end-of-item-list))))
     (let* ((struct (org-list-struct))
            ;; If nil --- we are at the first item of the list with no
@@ -374,67 +362,17 @@ In tables, move column to the left."
                            (region-active-p)
                            (/= (line-beginning-position)
                                (org-list-get-top-point struct)))))
-      (org-list-indent-item-generic -1 no-subtree struct)))
+      (org-list-indent-item-generic dir no-subtree struct)))
    (t
-    (indent-rigidly-left beg end))))
+    (funcall (if (< dir 0) #'indent-rigidly-left #'indent-rigidly-right)
+             begin end))))
 
-;; >
-(hel-define-command hel-org-> (count)
-  "Demote, indent, move column right.
-In items or headings, demote heading/item.
-In code blocks, indent lines.
-In tables, move column to the right."
-  :multiple-cursors t
-  (interactive "p")
-  (cl-assert (/= count 0))
-  (hel-indent #'hel-org-indent-right count))
-
-(defun hel-org-indent-right (beg end)
-  (cond
-   ;; heading
-   ((org-with-limited-levels
-     (save-excursion (goto-char beg) (org-at-heading-p)))
-    (org-map-region #'org-do-demote beg end))
-   ;; table
-   ((org-at-table-p)
-    (org-table-move-column))
-   ;; list
-   ((and (save-excursion (goto-char beg) (org-at-item-p))
-         (<= end (save-excursion (org-end-of-item-list))))
-    (let* (;; (struct (save-excursion
-           ;;           (goto-char beg)
-           ;;           (org-list-struct)))
-           (struct (org-list-struct))
-           ;; If nil --- we are at the first item of the list with no
-           ;; active selection --- indent full list.
-           (no-subtree (or (not struct)
-                           (not org-list-automatic-rules)
-                           (region-active-p)
-                           (/= (line-beginning-position)
-                               (org-list-get-top-point struct)))))
-      (org-list-indent-item-generic 1 no-subtree struct)))
-   (t
-    (indent-rigidly-right beg end))))
-
-
-;; mis
-(hel-define-command hel-org-mark-inner-sentence (count)
-  :multiple-cursors t
-  :merge-selections t
-  (interactive "p")
-  (hel-mark-inner-thing 'hel-org-sentence count))
-
-;; mas
-(hel-define-command hel-org-mark-a-sentence ()
-  :multiple-cursors t
-  :merge-selections t
-  (interactive)
-  (hel-mark-a-sentence 'hel-org-sentence))
 
 ;; [ RET
 (hel-define-command hel-org-insert-item-above ()
   "Inserts a new heading, list item or table row above the current one."
   :multiple-cursors t
+  :repeat edit
   (interactive)
   (hel-org--insert-item -1))
 
@@ -442,6 +380,7 @@ In tables, move column to the right."
 (hel-define-command hel-org-insert-item-below ()
   "Inserts a new heading, list item or table row below the current one."
   :multiple-cursors t
+  :repeat edit
   (interactive)
   (hel-org--insert-item 1))
 
@@ -482,420 +421,144 @@ In tables, move column to the right."
          (insert (make-string level ?*) " ")
          (save-excursion (insert "\n")))
        (run-hooks 'org-insert-heading-hook))))
-  (when (org-invisible-p) (org-fold-show-hidden-entry))
-  ;; (hel-insert-state 1)
-  )
+  (when (org-invisible-p) (org-fold-show-hidden-entry)))
 
-;;; AST climbing
+;;; Structural selection
 
-(defun hel-org-element-in-section (&optional granularity)
-  "Return the smallest element that completely encloses the active region.
-With no active region point position is used.
+(cl-defstruct (hel-org-tree-producer
+               (:constructor hel-org-tree-producer-create (root))
+               (:copier nil))
+  "The producer of Org elements as syntax nodes.
+Sections are transparent: their elements are children of the enclosing
+headline or document root. Nodes include their trailing blank lines."
+  (root nil :documentation "The root of the parsed Org element tree."))
 
-The search is constrained within the encloses `section' element.
-If the active region extends beyond the `section' boundaries, return nil.
-Result element has fully parsed structure with AST virtual root at the
-parent `section' element.
+(defun hel-org-tree-source ()
+  "Return the producer of Org elements in the accessible buffer."
+  (let* ((range (cons (point-min) (point-max)))
+         (cache-root (when org-element-use-cache
+                       (org-element-lineage (org-element-at-point) 'org-data t)))
+         (key (cons 'hel-org-tree-producer range)))
+    ;; Org invalidates the document root's keys when its text changes, so all
+    ;; cursors can share the parsed tree. Narrowing needs a tree of its own.
+    (or (and cache-root (org-element-cache-get-key cache-root key))
+        (let* ((root (org-element-parse-buffer 'element))
+               (producer (hel-org-tree-producer-create root)))
+          ;; Org's document root spans the whole buffer even when parsing is
+          ;; narrowed. Keep the bounds of the tree that this producer owns.
+          (setf (org-element-begin root) (car range)
+                (org-element-end root) (cdr range))
+          (when cache-root
+            (org-element-cache-store-key cache-root key producer))
+          producer))))
 
-GRANULARITY specifies the parsing level (see `org-element-parse-buffer')."
-  (if (use-region-p)
-      (let* ((beg (region-beginning))
-             (end (region-end))
-             (element (save-excursion
-                        (goto-char beg)
-                        (org-element-at-point)))
-             ;; Climb up the AST until `section' node.
-             (section (org-element-lineage element 'section)))
-        ;; If region exceed section — truncate it to `section' boundaries.
-        (cl-callf max beg (org-element-begin section))
-        (cl-callf min end (org-element-end section))
-        ;; Find smallest enclosing element within `section' element AST.
-        (cl-loop with element = (hel-org--parse-element section granularity)
-                 for nested-element = (-find (lambda (el)
-                                               (<= (org-element-begin el)
-                                                   beg end
-                                                   (org-element-end el)))
-                                             (org-element-contents element))
-                 while nested-element
-                 do (setq element nested-element)
-                 finally return element))
-    ;; else
-    (-> (org-element-at-point)
-        (hel-org-parse-element))))
+(defun hel-org--use-org-nodes ()
+  "Make structural selection use Org elements in the current buffer."
+  (add-hook 'hel-node-source-functions #'hel-org-tree-source nil t))
 
-(cl-defun hel-org-parse-element
-    (element
-     &optional
-     (root (if-let* ((section (org-element-lineage element 'section t)))
-               (or (org-element-lineage section 'headline)
-                   section)))
-     (granularity 'element))
-  "Return the fully parsed structure of the ELEMENT.
+(cl-defmethod hel-node-on ((producer hel-org-tree-producer) range)
+  (let ((node (hel-org-tree-producer-root producer)))
+    (-let [(begin . end) (hel-node-bounds producer node)]
+      (when (<= begin (car range) (cdr range) end)
+        (while-let ((child
+                     (->> (hel-node-children producer node)
+                          (-first
+                           (lambda (child)
+                             (-let [(begin . end) (hel-node-bounds producer child)]
+                               (<= begin (car range) (cdr range) end)))))))
+          (setq node child))
+        node))))
 
-ROOT will be the virtual-root of the result AST and should be one of
-parents of the element. By default it will be the parent `section' element.
+(cl-defmethod hel-node-bounds ((_producer hel-org-tree-producer) node)
+  (cons (org-element-begin node) (org-element-end node)))
 
-GRANULARITY specifies the parsing level (see `org-element-parse-buffer')."
-  (if (eq element root)
-      (hel-org--parse-element element granularity)
-    ;; else
-    (let ((beg (org-element-begin element))
-          (end (org-element-end element))
-          (type (org-element-type element))
-          (element (hel-org--parse-element root granularity)))
-      (while (and (setq element (-find (lambda (el)
-                                         (<= (org-element-begin el)
-                                             beg end
-                                             (org-element-end el)))
-                                       (org-element-contents element)))
-                  (not (and (eq type (org-element-type element))
-                            (= beg (org-element-begin element))
-                            (= end (org-element-end element))))))
-      element)))
-
-(defun hel-org--parse-element (element &optional granularity)
-  "Return the fully parsed structure of the ELEMENT.
-GRANULARITY specifies the parsing level (see `org-element-parse-buffer')."
-  (or granularity (setq granularity 'element))
-  (save-excursion
-    (with-restriction (org-element-begin element) (org-element-end element)
-      (-> (org-element-parse-buffer granularity) ; -> org-data
-          (org-element-contents)                 ; -> AST
-          (car)))))                              ; -> ELEMENT node
-
-(defun hel-org-at-heading-p ()
-  (if (use-region-p)
-      (save-excursion
-        (goto-char (region-beginning))
-        (org-at-heading-p))
-    (org-at-heading-p)))
-
-(let (cache)
-  (defun hel-org--current-element ()
-    "Return org element (AST node) at point fully parsed."
-    ;; Return cached value when appropriate.
-    (if (and cache
-             (memq last-command '(hel-org-down-element
-                                  hel-org-next-element
-                                  hel-org-previous-element
-                                  org-cycle                           ; TAB
-                                  hel-smooth-scroll-line-to-eye-level ; zz
-                                  hel-smooth-scroll-line-to-center    ; zz
-                                  hel-smooth-scroll-line-to-top       ; zt
-                                  hel-smooth-scroll-line-to-bottom))) ; zb
-        cache
-      (setq cache (hel-org-element-in-section))))
-  ;;
-  (defun hel-org--set-current-element (element)
-    "Update org element at point cache."
-    (setq cache (if (org-element-type-p element 'headline)
-                    nil
-                  element))))
-
-;; M-o
-(hel-define-command hel-org-up-element (&optional arg)
-  "Expand region to the parent element.
-ARG is used to determine whether invocation was interactive and should not
-be set manually."
-  :multiple-cursors t
-  :merge-selections t
-  (interactive "p")
-  ;; BUG: When paragraph starts with link, currently we lands at invisible
-  ;;   position. Skip it and select the entire heading subtree.
-  (when (and (not (bobp))
-             (invisible-p (1- (point))))
-    (goto-char (previous-single-char-property-change (point) 'invisible)))
-  (-let* (((beg . end) (if (use-region-p)
-                           (car (region-bounds))
-                         (cons (point) (point))))
-          (element (save-excursion
-                     (goto-char beg)
-                     (org-element-at-point))))
-    ;; Climb up the tree until element fully contains region.
-    (while (and element
-                (or (invisible-p (org-element-begin element))
-                    (org-element-type-p element 'section) ; skip section
-                    (let ((element-beg (org-element-begin element))
-                          (element-end (org-element-end element))
-                          ;; (element-end (- (org-element-end element)
-                          ;;                 (org-element-post-blank element)))
-                          )
-                      (or (< beg element-beg)
-                          (< element-end end)
-                          (and (= beg element-beg)
-                               (= element-end end))))))
-      (setq element (org-element-parent element)))
-    (if (or (not element)
-            (org-element-type-p element 'org-data))
-        (user-error "No enclosing element")
-      ;; else
-      (hel-org--set-current-element nil)
-      (hel-set-region (org-element-begin element)
-                      (org-element-end element)
-                      ;; (- (org-element-end element)
-                      ;;    (org-element-post-blank element))
-                      -1)
-      (if arg (hel-reveal-point-when-on-top)))))
-
-;; M-i
-(hel-define-command hel-org-down-element ()
-  "Contract region to the first child element."
-  :multiple-cursors t
-  :merge-selections t
-  (interactive)
-  (if (use-region-p)
-      (-if-let (child (if (hel-org-at-heading-p)
-                          (save-excursion
-                            (goto-char (region-beginning))
-                            (when-let* ((pos (-> (org-element-at-point)
-                                                 (org-element-contents-begin))))
-                              (goto-char pos)
-                              (let ((child (org-element-at-point)))
-                                (if (org-element-type-p child 'headline)
-                                    child
-                                  (hel-org-parse-element child)))))
-                        ;; else
-                        (-> (hel-org--current-element)
-                            (org-element-contents)
-                            (car-safe))))
-          (progn
-            (save-excursion
-              (goto-char (region-beginning))
-              (while (org-invisible-p (line-end-position))
-                (org-cycle)))
-            (hel-org--set-current-element child)
-            (hel-set-region (org-element-begin child)
-                            (org-element-end child)
-                            ;; ;; Skip empty lines
-                            ;; (- (org-element-end child)
-                            ;;    (org-element-post-blank child))
-                            -1)
-            (hel-reveal-point-when-on-top))
-        ;; (user-error "No content for this element")
-        (user-error "No nested element"))
-    ;; else
-    (hel-org-up-element)
-    (when (hel-org-at-heading-p)
-      (hel-org-down-element))))
-
-;; M-n
-(hel-define-command hel-org-next-element ()
-  :multiple-cursors t
-  :merge-selections t
-  (interactive)
-  (unless (use-region-p)
-    (hel-org-up-element))
-  (if hel--extend-selection
-      (-let (((region-beg region-end dir) (hel-region)))
-        (deactivate-mark)
-        (if-let* ((next-element (hel-org--next-element)))
-            (let ((element-beg (org-element-begin next-element))
-                  (element-end (org-element-end next-element)))
-              (if (< element-end region-end)
-                  (hel-set-region element-beg region-end dir)
-                (hel-set-region region-beg element-end 1))
-              (hel-org--set-current-element next-element))
-          ;; else -- restore original region
-          (hel-set-region region-beg region-end dir)))
-    ;; else
-    (when-let* ((next-element (hel-org--next-element)))
-      (hel-set-region (org-element-begin next-element)
-                      (org-element-end next-element)
-                      ;; ;; Skip empty lines
-                      ;; (- (org-element-end next-element)
-                      ;;    (org-element-post-blank next-element))
-                      (hel-region-direction))
-      (hel-org--set-current-element next-element)))
-  (hel-reveal-point-when-on-top))
-
-(defun hel-org--next-element ()
-  (if (hel-org-at-heading-p)
-      (save-excursion
-        (when (use-region-p) (goto-char (region-beginning)))
-        (org-forward-heading-same-level 1)
-        (org-element-at-point))
-    ;; else
-    (let ((current (hel-org--current-element)))
-      (or
-       ;; Try to find the node in parent directly after ELEMENT.
-       (let ((siblings (-> (org-element-parent current)
-                           (org-element-contents))))
-         (nth (1+ (-find-index (lambda (elem) (eq elem current))
-                               siblings))
-              siblings))
-       ;; No following element in current `section', than check `headline'
-       ;; directly after `section'.
-       (if-let* (((org-element-type-p (hel-org-element-parent current)
-                                      'section))
-                 (parent (org-element-lineage (org-element-at-point)
-                                              '(headline org-data)))
-                 (element (save-excursion
-                            (goto-char (org-element-end current))
-                            (org-element-at-point)))
-                 ((eq parent (org-element-parent element))))
-           element)))))
-
-(defun hel-org-element-parent (element)
-  "Return the first parent of ELEMENT that spans a larger region.
-This function is similar to `org-element-parent', except that if the parent has
-exactly the same boundaries as ELEMENT (for example, a `plain-list' containing
-a single `item'), it continues searching up the hierarchy until it finds
-a parent with different boundaries or reaches a `section' element."
-  (let ((beg (org-element-begin element))
-        (end (org-element-end element))
-        (parent (org-element-parent element)))
-    (while (and parent
-                (not (org-element-type-p parent '(org-data section)))
-                (= beg (org-element-begin parent))
-                (= end (org-element-end parent)))
+(cl-defmethod hel-node-parent ((_producer hel-org-tree-producer) node)
+  (let ((parent (org-element-parent node)))
+    (while (org-element-type-p parent 'section)
       (setq parent (org-element-parent parent)))
     parent))
 
-;; M-p
-(hel-define-command hel-org-previous-element ()
-  :multiple-cursors t
-  :merge-selections t
-  (interactive)
-  (unless (use-region-p)
-    (hel-org-up-element))
-  (if hel--extend-selection
-      (-let (((region-beg region-end dir) (hel-region)))
-        (deactivate-mark)
-        (if-let* ((previous-element (hel-org--previous-element)))
-            (let ((element-beg (org-element-begin previous-element))
-                  (element-end (org-element-end previous-element)))
-              (if (< region-beg element-beg)
-                  (hel-set-region region-beg element-end dir)
-                (hel-set-region element-beg region-end -1))
-              (hel-org--set-current-element previous-element))
-          ;; else -- restore original region
-          (hel-set-region region-beg region-end dir)))
-    ;; else
-    (when-let* ((previous-element (hel-org--previous-element)))
-      (hel-set-region (org-element-begin previous-element)
-                      (org-element-end previous-element)
-                      ;; (- (org-element-end previous-element)
-                      ;;    (org-element-post-blank previous-element))
-                      (hel-region-direction))
-      (hel-org--set-current-element previous-element)
-      (hel-reveal-point-when-on-top))))
+(cl-defmethod hel-node-children ((_producer hel-org-tree-producer) node)
+  (->> (org-element-contents node)
+       (-mapcat (lambda (child)
+                  (if (org-element-type-p child 'section)
+                      (org-element-contents child)
+                    (list child))))))
 
-(defun hel-org--previous-element ()
-  (if (hel-org-at-heading-p)
-      (save-excursion
-        (goto-char (region-beginning))
-        (let ((current (org-element-at-point)))
-          (goto-char (org-element-begin current))
-          (let ((pnt (point)))
-            (org-backward-heading-same-level 1)
-            (if (/= (point) pnt)
-                (org-element-at-point)
-              ;; else
-              (skip-chars-backward " \r\t\n")
-              (unless (bobp)
-                (-> (org-element-lineage (org-element-at-point) 'section)
-                    (hel-org-parse-element)
-                    (org-element-contents)
-                    (org-last)))))))
-    ;; else
-    (let* ((current (hel-org--current-element))
-           (siblings (org-element-contents (org-element-parent current))))
-      ;; Try to find the node in PARENT previous to ELEMENT.
-      (nth (1- (-find-index (lambda (elem) (eq elem current))
-                            siblings))
-           siblings))))
+(cl-defmethod hel-node-sibling ((producer hel-org-tree-producer) node dir)
+  (when-let* ((parent (hel-node-parent producer node))
+              (siblings (hel-node-children producer parent))
+              (index (->> siblings
+                          (-find-index (-partial #'eq node))))
+              (target (+ index dir))
+              ((<= 0 target)))
+    (nth target siblings)))
 
-;;; Things
+(cl-defmethod hel-node-enclosing ((producer hel-org-tree-producer) pos)
+  (let ((node (hel-node-on producer (hel-char-range pos))))
+    (while (and node
+                (not (-let [(begin . end) (hel-node-bounds producer node)]
+                       (< begin pos end))))
+      (setq node (hel-node-parent producer node)))
+    node))
 
-;; `hel-org-sentence' thing
-(put 'hel-org-sentence 'forward-op (lambda (count)
-                                     (hel-motion-loop (dir count)
-                                       (ignore-errors
-                                         (if (natnump dir)
-                                             (org-forward-sentence)
-                                           (org-backward-sentence))))))
+;;; Text-objects
+
+(defun hel-org--sentence-motion (count)
+  "Move COUNT Org sentences, backward when COUNT is negative.
+Return the signed number of steps that could not be made."
+  (hel-motion-loop (dir count)
+    (ignore-errors
+      (if (< 0 dir)
+          (org-forward-sentence)
+        (org-backward-sentence)))))
+
+(let ((producer (hel-motion-producer--create
+                 :function #'hel-org--sentence-motion)))
+  (defun hel-org-sentence-source (_pos)
+    "Return the Org sentence producer when POS is in an Org buffer."
+    (when (derived-mode-p 'org-mode)
+      producer)))
+
+(->> (get 'sentence 'hel-thing-sources)
+     (cl-pushnew #'hel-org-sentence-source))
 
 ;;; Surround
 
-(hel-define-command hel-mark-inner-org-emphasis ()
-  :multiple-cursors t
-  :merge-selections t
-  (interactive)
-  (when (org-in-regexp org-emph-re 2)
-    (hel-set-region (match-beginning 4) (match-end 4)))
-  ;; (when-let* ((bounds (bounds-of-thing-at-point 'defun))
-  ;;             (nlines (count-lines (car bounds) (point)))
-  ;;             ((org-in-regexp org-emph-re nlines)))
-  ;;   (hel-set-region (match-beginning 4) (match-end 4)))
-  )
-
-(hel-define-command hel-mark-an-org-emphasis ()
-  :multiple-cursors t
-  :merge-selections t
-  (interactive)
-  (when (org-in-regexp org-emph-re 2)
-    (hel-set-region (match-beginning 2) (match-end 2))))
-
-(hel-define-command hel-mark-inner-org-verbatim ()
-  :multiple-cursors t
-  :merge-selections t
-  (interactive)
-  (when (org-in-regexp org-verbatim-re 2)
-    (hel-set-region (match-beginning 4) (match-end 4))))
-
-(hel-define-command hel-mark-an-org-verbatim ()
-  :multiple-cursors t
-  :merge-selections t
-  (interactive)
-  (when (org-in-regexp org-verbatim-re 2)
-    (hel-set-region (match-beginning 2) (match-end 2))))
-
 (defun hel-org-surround-settings ()
-  "Configure Hel surround functionality for Org-mode."
-  (-each '((?= :insert ("=" . "=") :remove hel-org--4-bounds-of-org-verbatim-at-point)
-           (?~ :insert ("~" . "~") :remove hel-org--4-bounds-of-org-verbatim-at-point)
-           (?/ :insert ("/" . "/") :remove hel-org--4-bounds-of-italic-at-point)
-           (?* :insert ("*" . "*") :remove hel-org--4-bounds-of-bold-at-point)
-           (?_ :insert ("_" . "_") :remove hel-org--4-bounds-of-underlined-at-point)
-           (?+ :insert ("+" . "+") :remove hel-org--4-bounds-of-strike-through-at-point))
-    (-lambda ((item &as key . _))
-      (unless (assq key hel-surround-alist)
-        (push item hel-surround-alist)))))
+  "Teach the Hel pair commands the emphasis markers of Org."
+  (setq-local hel-surround-alist (copy-alist hel-surround-alist))
+  (dolist (char `(?= ?~ ?/ ?* ?_ ?+))
+    (setf (alist-get char hel-surround-alist)
+          (-> (alist-get char hel-surround-alist)
+              (copy-sequence)
+              (plist-put :source (-const (hel-org-pair-producer-create char)))))))
 
-;; /
-(defun hel-org--4-bounds-of-italic-at-point ()
-  (or (hel-org--4-bounds-of-org-emphasis-at-point)
-      (hel-surround--4-bounds-at-point-1 "/" "/")))
+(cl-defstruct (hel-org-pair-producer
+               (:constructor hel-org-pair-producer-create (char))
+               (:copier nil))
+  "Find pairs of matching Org emphasis or verbatim markers."
+  (char nil :documentation "The Org markup character to match."))
 
-;; *
-(defun hel-org--4-bounds-of-bold-at-point ()
-  (or (hel-org--4-bounds-of-org-emphasis-at-point)
-      (hel-surround--4-bounds-at-point-1 "*" "*")))
-
-;; _
-(defun hel-org--4-bounds-of-underlined-at-point ()
-  (or (hel-org--4-bounds-of-org-emphasis-at-point)
-      (hel-surround--4-bounds-at-point-1 "_" "_")))
-
-;; +
-(defun hel-org--4-bounds-of-strike-through-at-point ()
-  (or (hel-org--4-bounds-of-org-emphasis-at-point)
-      (hel-surround--4-bounds-at-point-1 "+" "+")))
-
-(defun hel-org--4-bounds-of-org-emphasis-at-point ()
-  (when (org-in-regexp org-emph-re 2)
-    (list (match-beginning 2)
-          (match-beginning 4)
-          (match-end 4)
-          (match-end 2))))
-
-;; = or ~
-(defun hel-org--4-bounds-of-org-verbatim-at-point ()
-  (when (org-in-regexp org-verbatim-re 2)
-    (list (match-beginning 2)
-          (match-beginning 4)
-          (match-end 4)
-          (match-end 2))))
+(cl-defmethod hel-surround-pair-on ((producer hel-org-pair-producer) range)
+  (save-excursion
+    (save-match-data
+      (goto-char (car range))
+      (let* ((char (hel-org-pair-producer-char producer))
+             (regexp (if (memq char '(?= ?~))
+                         org-verbatim-re
+                       org-emph-re)))
+        (when (and (hel-nonempty-range-p range)
+                   (org-in-regexp regexp 2)
+                   (eq (char-after (match-beginning 2))
+                       char))
+          (let ((pair (hel-surround-pair-create (match-beginning 2)
+                                                (match-beginning 4)
+                                                (match-end 4)
+                                                (match-end 2))))
+            (when (hel-range-strictly-inside-p
+                   range (hel-surround-pair-outer-bounds pair))
+              pair)))))))
 
 ;;; .
 (provide 'hel-org)

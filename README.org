@@ -4,6 +4,8 @@ A [[https://github.com/anuvyklack/hel][Hel]] extension for [[https://orgmode.org
 
 ** Install
 
+Requires Hel ~2.0~ or newer and Org ~9.7~ or newer.
+
 #+begin_src emacs-lisp
 (use-package hel-org
   :vc (:url "https://github.com/anuvyklack/hel-org.git" :rev "main")
@@ -33,14 +35,21 @@ A [[https://github.com/anuvyklack/hel][Hel]] extension for [[https://orgmode.org
 - =[ RET= / =] RET= ::
   Insert heading, list item, or table row *above* / *below* current one.
 
-*** Structural editing
+*** Structural selection
 
-The same as tree-sitter AST navigation commands but for Org-mode:
+Hel's standard structural-selection commands use Org elements. Section nodes
+are transparent, so a heading's body elements and child headings are siblings.
+Selection extension, counts, multiple cursors, and selection history work through
+Hel's existing node protocol.
 
-| Key                    | Description                          |
-|------------------------+--------------------------------------|
-| =C-h= / =C-l= or =M-o= / =M-i= | Select *eclosing* / *nested* AST node.   |
-| =C-j= / =C-k= or =M-n= / =M-p= | Select the *next* / *previous* AST node. |
+| Key        | Description                                          |
+|------------+------------------------------------------------------|
+| =M-i= or =C-j= | Restore selection history, or descend into children. |
+| =M-o= or =C-k= | Expand to the enclosing element, point at its start. |
+| =M-n= or =C-l= | Select the next sibling.                             |
+| =M-p= or =C-h= | Select the previous sibling.                         |
+| =M-e=        | Expand to the enclosing element, point at its end.   |
+| =M-a=        | Put a cursor on each sibling.                        |
 
 *** ~org-edit-special~
 
